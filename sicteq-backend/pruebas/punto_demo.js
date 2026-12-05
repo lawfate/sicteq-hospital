@@ -27,61 +27,19 @@ if (base === 'produccion' && !arg('--confirmo-produccion')) { console.error('Par
 const API = process.env.API_URL || 'http://localhost:4000';
 
 const CAJA = 'CAJA-0500', TIPO = 'GEN-002', MAQUINA = 2, CICLO = 7101;
-const PACIENTE = { rut: '12.345.678-5', nombre: 'Paciente Demostración', edad: 45, diagnostico: 'Colecistectomía (dato de demostración)' };
-const CUENTAS = ['11111111-1', '22222222-2', '33333333-3'];
+const PACIENTE = { rut: '12.345.678-5' };
 
 const db = new Pool({ connectionString: URL_DB, ssl: { rejectUnauthorized: false } });
 
+// Instala (o actualiza) el procedimiento punto_demo_examen() de punto_demo.sql y lo ejecuta.
+// Queda guardado en la base: después basta con «CALL punto_demo_examen();» en el editor SQL de Neon.
 async function restaurar() {
     const c = await db.connect();
     try {
-        await c.query('BEGIN');
-        const tipo = (await c.query('SELECT id, piezas FROM inventario WHERE codigo_barra = $1', [TIPO])).rows[0];
-        if (!tipo) throw Error(`No existe el tipo de caja ${TIPO}.`);
-        const tens = (await c.query('SELECT id FROM usuario WHERE rut = $1', ['22222222-2'])).rows[0].id;
-        const enf = (await c.query('SELECT id FROM usuario WHERE rut = $1', ['11111111-1'])).rows[0].id;
-
-        // 1. Carga reservada y caja de la demo, desde cero.
-        const ciclos = (await c.query('SELECT id FROM ciclo_esterilizacion WHERE numero_maquina = $1 AND numero_ciclo = $2', [MAQUINA, CICLO])).rows.map((r) => r.id);
-        if (ciclos.length) {
-            await c.query('DELETE FROM vinculo_trazabilidad WHERE ciclo_id = ANY($1)', [ciclos]);
-            await c.query('DELETE FROM ciclo_esterilizacion WHERE id = ANY($1)', [ciclos]);
-        }
-        const vieja = (await c.query('SELECT id FROM caja_fisica WHERE codigo_caja = $1', [CAJA])).rows[0];
-        if (vieja) {
-            for (const t of ['vinculo_caja_paciente', 'vinculo_trazabilidad', 'incidencia', 'historial_movimiento']) {
-                await c.query(`DELETE FROM ${t} WHERE caja_fisica_id = $1`, [vieja.id]);
-            }
-            await c.query('DELETE FROM caja_fisica WHERE id = $1', [vieja.id]);
-        }
-        const caja = (await c.query(`INSERT INTO caja_fisica (inventario_id, codigo_caja, estado, fecha_creacion)
-            VALUES ($1, $2, 'En circulación', NOW() - INTERVAL '30 days') RETURNING id`, [tipo.id, CAJA])).rows[0].id;
-        const mov = (etapa, horas, texto, piezas = null) => c.query(`INSERT INTO historial_movimiento
-            (inventario_id, caja_fisica_id, estado_nuevo, fecha_cambio, justificacion, usuario_id, piezas_contadas)
-            VALUES ($1, $2, $3, NOW() - make_interval(mins => $4), $5, $6, $7)`, [tipo.id, caja, etapa, Math.round(horas * 60), texto, tens, piezas]);
-        await mov('Etapa 1', 3, `Recepción desde pabellón: completa (${tipo.piezas}/${tipo.piezas} piezas)`, tipo.piezas);
-        await mov('Etapa 2', 2.5, 'Lavado en termodesinfectadora');
-        await mov('Etapa 3', 2, `Cotejo ${tipo.piezas}/${tipo.piezas} piezas, empaque papel grado médico`);
-        await c.query('UPDATE inventario SET cantidad_disponible = GREATEST(cantidad_disponible, 3) WHERE id = $1', [tipo.id]);
-
-        // 2. Sin otras urgencias ni cargas detenidas: el aviso mostrará solo lo de la demo.
-        const urg = await c.query(`UPDATE solicitud SET estado = 'Despachado' WHERE estado IN ('Pendiente', 'En Preparación', 'Listo') AND tipo_cirugia ILIKE '%urgen%'`);
-        const car = await c.query(`UPDATE ciclo_esterilizacion SET estado = 'Estéril', fecha_fin = COALESCE(fecha_fin, fecha_inicio + INTERVAL '2 hours'), liberado_por = COALESCE(liberado_por, $1)
-            WHERE estado = 'En proceso'`, [enf]);
-
-        // 3. Paciente de la demo y cuentas listas.
-        const area = (await c.query("SELECT id FROM area ORDER BY id LIMIT 1")).rows[0].id;
-        await c.query(`INSERT INTO paciente (rut, nombre, edad, area_id, diagnostico, alertas_iaas) VALUES ($1, $2, $3, $4, $5, 'Sin alertas')
-            ON CONFLICT (rut) DO UPDATE SET nombre = EXCLUDED.nombre, edad = EXCLUDED.edad, diagnostico = EXCLUDED.diagnostico`,
-            [PACIENTE.rut, PACIENTE.nombre, PACIENTE.edad, area, PACIENTE.diagnostico]);
-        await c.query(`UPDATE usuario SET activo = true, intentos_fallidos = 0, bloqueado_hasta = NULL, debe_cambiar_clave = false WHERE rut = ANY($1)`, [CUENTAS]);
-
-        await c.query('COMMIT');
-        console.log(`Punto de demo restaurado en ${base}: ${CAJA} en Preparación, carga M${MAQUINA}-C${CICLO} libre, paciente ${PACIENTE.rut}, ` +
-            `${urg.rowCount} urgencias cerradas, ${car.rowCount} cargas liberadas.`);
-    } catch (e) {
-        await c.query('ROLLBACK'); throw e;
-    } finally { c.release(); }
+        c.on('notice', (n) => console.log(`[${base}] ${n.message}`));
+        await c.query(fs.readFileSync(path.join(__dirname, 'punto_demo.sql'), 'utf8'));
+        await c.query('CALL punto_demo_examen()');
+    } finally { c.removeAllListeners('notice'); c.release(); }
 }
 
 // Recorre la demo de 6 pasos por la API, igual que en el libreto, y verifica cada resultado.
