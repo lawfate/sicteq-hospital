@@ -1,12 +1,60 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { pantallaDe } from '@/navegacion';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { apiFetch } from '@/api';
+import { alerta } from '@/sonido';
 
 const reloj = () => new Date().toLocaleString('es-CL', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-export default function Header({ onMenuClick, onAyuda }) {
+// Aviso de urgencias en todas las pantallas: cada rol ve lo que le toca responder.
+// TENS entrega pedidos urgentes, Enfermería libera cargas detenidas; IT ve ambos.
+function AvisoUrgencias({ rol }) {
+  const navigate = useNavigate();
+  const [avisos, setAvisos] = useState([]);
+  const anterior = useRef(null);
+
+  useEffect(() => {
+    const vePedidos = rol === 'TENS' || rol === 'IT';
+    const veCargas = rol === 'Enfermera' || rol === 'IT';
+    const revisar = () => apiFetch('/api/alertas/urgentes?sondeo=1')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((u) => {
+        if (!u) return;
+        const lista = [];
+        if (vePedidos && u.pedidos > 0) lista.push({ ruta: '/entrega', texto: `${u.pedidos} pedido${u.pedidos > 1 ? 's' : ''} urgente${u.pedidos > 1 ? 's' : ''}` });
+        if (veCargas && u.cargas > 0) lista.push({ ruta: '/autoclave', texto: `${u.cargas} carga${u.cargas > 1 ? 's' : ''} en proceso hace más de 3 h` });
+        // Suena solo cuando aparece algo nuevo, no en cada consulta ni al entrar.
+        const previo = anterior.current;
+        if (previo && ((vePedidos && (u.ultimo_pedido ?? 0) > (previo.ultimo_pedido ?? 0)) || (veCargas && u.cargas > previo.cargas))) alerta();
+        anterior.current = u;
+        setAvisos(lista);
+      })
+      .catch(() => {});
+    revisar();
+    const t = setInterval(revisar, 30 * 1000);
+    return () => clearInterval(t);
+  }, [rol]);
+
+  useEffect(() => {
+    const base = document.title.replace(/^\(\d+\) /, '');
+    document.title = avisos.length ? `(${avisos.length}) ${base}` : base;
+  }, [avisos]);
+
+  if (!avisos.length) return null;
+  return (
+    <div role="status" aria-live="polite" className="flex basis-full flex-wrap gap-2">
+      {avisos.map((a) => (
+        <Button key={a.ruta} variant="destructive" className="animate-pulse px-3 motion-reduce:animate-none" onClick={() => navigate(a.ruta)}>
+          <i className="fa-solid fa-bell" aria-hidden="true" />{a.texto}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+export default function Header({ onMenuClick, onAyuda, rol }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const pantalla = pantallaDe(pathname);
@@ -63,6 +111,7 @@ export default function Header({ onMenuClick, onAyuda }) {
       <Button variant="ghost" onClick={onAyuda} aria-label="Repetir recorrido de bienvenida" className="px-3"><i className="fa-solid fa-circle-question text-primary" aria-hidden="true" /><span className="hidden xl:inline">Repetir recorrido</span><span className="xl:hidden">Guía</span></Button>
       <p className="hidden shrink-0 font-mono text-sm text-muted-foreground xl:block">{ahora}</p>
       </div>
+      <AvisoUrgencias rol={rol} />
     </header>
   );
 }

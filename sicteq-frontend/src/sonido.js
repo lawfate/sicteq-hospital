@@ -14,6 +14,16 @@ function tono(frecuencia, inicio, duracion) {
   osc.stop(ctx.currentTime + inicio + duracion);
 }
 
+// Urgencia nueva: tres tonos ascendentes, distintos del bip de escaneo.
+export function alerta() {
+  try {
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+    tono(660, 0, 0.15); tono(880, 0.2, 0.15); tono(1100, 0.4, 0.22);
+  } catch {
+    // Sin audio: el aviso visual del encabezado igual queda.
+  }
+}
+
 export function bip(ok = true) {
   try {
     ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();

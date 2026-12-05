@@ -29,13 +29,16 @@ const requireAuth = async (req, res, next) => {
 
     try {
         // Un solo UPDATE en el camino feliz: renueva la actividad solo si la
-        // sesión es la vigente y no está inactiva.
+        // sesión es la vigente y no está inactiva. Los sondeos automáticos
+        // (?sondeo=1, aviso de urgencias) validan la sesión sin renovarla: si
+        // no, un navegador abierto nunca cerraría a los 30 minutos.
+        const sondeo = req.query.sondeo === '1';
         const ok = await db.query(
-            `UPDATE usuario SET ultima_actividad = NOW()
+            `UPDATE usuario SET ultima_actividad = CASE WHEN $4 THEN ultima_actividad ELSE NOW() END
              WHERE id = $1 AND activo = true AND sesion_id = $2
                AND ultima_actividad > NOW() - make_interval(mins => $3)
              RETURNING debe_cambiar_clave`,
-            [payload.id, payload.sid || null, INACTIVIDAD_MINUTOS]
+            [payload.id, payload.sid || null, INACTIVIDAD_MINUTOS, sondeo]
         );
 
         if (ok.rowCount === 0) {

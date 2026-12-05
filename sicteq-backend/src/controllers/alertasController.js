@@ -46,4 +46,21 @@ const getAlertas = async (req, res) => {
     }
 };
 
-module.exports = { getAlertas };
+// Aviso de urgencias (retroalimentación de la evaluación 3): conteo liviano que
+// el encabezado consulta cada 30 s. ultimo_pedido permite avisar solo lo nuevo.
+const getUrgentes = async (req, res) => {
+    try {
+        const r = await db.query(`
+            SELECT
+              (SELECT COUNT(*) FROM solicitud WHERE estado IN ('Pendiente', 'En Preparación', 'Listo') AND tipo_cirugia ILIKE '%urgen%')::int AS pedidos,
+              (SELECT MAX(id) FROM solicitud WHERE estado IN ('Pendiente', 'En Preparación', 'Listo') AND tipo_cirugia ILIKE '%urgen%') AS ultimo_pedido,
+              (SELECT COUNT(*) FROM ciclo_esterilizacion WHERE estado = 'En proceso' AND fecha_inicio < NOW() - INTERVAL '3 hours')::int AS cargas
+        `);
+        res.json(r.rows[0]);
+    } catch (err) {
+        console.error('Error al obtener urgencias:', err);
+        res.status(500).json({ error: 'Error al obtener urgencias' });
+    }
+};
+
+module.exports = { getAlertas, getUrgentes };

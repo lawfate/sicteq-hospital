@@ -139,7 +139,7 @@ function App() {
               <Button size="sm" onClick={seguirConectado} className="bg-warn text-primary-foreground hover:bg-warn/90">Seguir conectado</Button>
             </div>
           )}
-          <Header onMenuClick={() => setMenuAbierto(true)} onAyuda={() => setGuia(true)} />
+          <Header onMenuClick={() => setMenuAbierto(true)} onAyuda={() => setGuia(true)} rol={user.role} />
           <main id="contenido" tabIndex={-1} className="app-content flex-1 overflow-y-auto p-4 md:p-6 xl:p-8">
               <Routes>
                 <Route path="/" element={<Dashboard user={user} onTour={() => setGuia(true)} />} />
